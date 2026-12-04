@@ -1,0 +1,984 @@
+<!DOCTYPE html>
+<html lang="pt-BR" class="dark">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <title>Hero WOD Murph — Contador & Cronômetro</title>
+  <!-- Tailwind CSS via CDN -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <!-- Fonte Inter & JetBrains Mono para números tabulares precisos -->
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700;800;900&family=JetBrains+Mono:wght@600;700;800&display=swap" rel="stylesheet">
+
+  <script>
+    tailwind.config = {
+      darkMode: 'class',
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['Inter', 'sans-serif'],
+            mono: ['JetBrains Mono', 'monospace'],
+          },
+          colors: {
+            oled: '#000000',
+            surface: '#09090b',
+            card: '#121215',
+            borderDark: '#27272a',
+          }
+        }
+      }
+    }
+  </script>
+
+  <style>
+    /* Evita zoom indesejado em toques rápidos no mobile e melhora resposta tátil */
+    * {
+      touch-action: manipulation;
+      -webkit-tap-highlight-color: transparent;
+      user-select: none;
+    }
+
+    body {
+      background-color: #000000;
+      color: #fafafa;
+      font-family: 'Inter', sans-serif;
+      overscroll-behavior-y: none;
+    }
+
+    .tabular-nums {
+      font-variant-numeric: tabular-nums;
+    }
+
+    /* Efeito de clique tátil nos botões gigantes */
+    .btn-tactile {
+      transition: transform 0.08s cubic-bezier(0.2, 0, 0, 1), background-color 0.15s ease, border-color 0.15s ease;
+    }
+    .btn-tactile:active:not(:disabled) {
+      transform: scale(0.96);
+    }
+
+    /* Animação sutil ao somar repetições */
+    @keyframes popRep {
+      0% { transform: scale(1); }
+      40% { transform: scale(1.06); color: #4ade80; }
+      100% { transform: scale(1); }
+    }
+    .animate-pop {
+      animation: popRep 0.22s ease-out;
+    }
+  </style>
+</head>
+<body class="min-h-screen flex flex-col justify-between bg-oled text-zinc-100 antialiased selection:bg-emerald-500 selection:text-black">
+
+  <!-- CABEÇALHO FIXO: Status de Wake Lock, Som, Colete Rx e Reset -->
+  <header class="w-full max-w-xl mx-auto px-3 pt-3 pb-2 flex items-center justify-between gap-2 border-b border-zinc-900">
+    <!-- Indicador Wake Lock -->
+    <div id="wakeLockBadge" class="flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-zinc-900/90 border border-zinc-800 text-xs font-semibold text-zinc-400">
+      <span id="wakeLockDot" class="w-2 h-2 rounded-full bg-zinc-600"></span>
+      <span id="wakeLockText">Tela Normal</span>
+    </div>
+
+    <!-- Controles Rápidos do Topo -->
+    <div class="flex items-center gap-1.5">
+      <!-- Toggle Colete Rx (editável a qualquer momento) -->
+      <button id="vestToggleBtn" onclick="toggleVest()" class="btn-tactile px-2.5 py-1.5 rounded-xl border text-xs font-extrabold tracking-wide uppercase flex items-center gap-1.5 bg-zinc-900 border-zinc-700 text-zinc-300" title="Alternar Colete (Rx)">
+        <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" d="M9 3h6l3 4v13a1 1 0 01-1 1H7a1 1 0 01-1-1V7l3-4z" />
+        </svg>
+        <span id="vestLabel">Sem Colete</span>
+      </button>
+
+      <!-- Botão Som -->
+      <button id="soundToggleBtn" onclick="toggleSound()" class="btn-tactile p-2 rounded-xl bg-zinc-900 border border-zinc-800 text-zinc-300 hover:text-white" aria-label="Alternar Som">
+        <!-- Ícone Som Ativo -->
+        <svg id="iconSoundOn" class="w-4 h-4 text-emerald-400" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" d="M11 5L6 9H2v6h4l5 4V5zM15.54 8.46a5 5 0 010 7.07M19.07 4.93a10 10 0 010 14.14"/>
+        </svg>
+        <!-- Ícone Som Mudo -->
+        <svg id="iconSoundOff" class="w-4 h-4 text-zinc-500 hidden" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" d="M11 5L6 9H2v6h4l5 4V5zM23 9l-6 6M17 9l6 6"/>
+        </svg>
+      </button>
+
+      <!-- Botão Resetar com Dupla Confirmação -->
+      <button id="resetTopBtn" onclick="handleResetClick()" class="btn-tactile px-2.5 py-1.5 rounded-xl bg-zinc-900 border border-zinc-800 text-xs font-bold text-zinc-400 hover:text-rose-400 hover:border-rose-900/60">
+        Resetar
+      </button>
+    </div>
+  </header>
+
+  <!-- BARRA DE PROGRESSO DAS 5 ETAPAS (Visível durante o WOD) -->
+  <nav id="stepsNav" class="hidden w-full max-w-xl mx-auto px-3 pt-2">
+    <div class="grid grid-cols-5 gap-1.5" id="stepPillsContainer">
+      <!-- Preenchido via JS -->
+    </div>
+  </nav>
+
+  <!-- CONTEÚDO PRINCIPAL -->
+  <main class="flex-1 w-full max-w-xl mx-auto px-3 py-3 flex flex-col justify-between">
+
+    <!-- ================= TELA 0: INÍCIO / BRIEFING DO WOD ================= -->
+    <section id="screenStart" class="flex-1 flex flex-col justify-between py-2">
+      <div class="space-y-4">
+        <div class="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-emerald-500/10 border border-emerald-500/30 text-emerald-400 text-xs font-bold uppercase tracking-widest">
+          Hero WOD • Unpartitioned
+        </div>
+        <h1 class="text-4xl sm:text-5xl font-black tracking-tight text-white">
+          MURPH
+        </h1>
+        <p class="text-sm text-zinc-400 leading-relaxed">
+          Modo estrito sequencial: cada movimento é desbloqueado somente após <strong class="text-zinc-200">100% de conclusão</strong> da etapa anterior.
+        </p>
+
+        <!-- Card Lista do WOD -->
+        <div class="rounded-2xl bg-card border border-zinc-800/90 p-4 space-y-3">
+          <div class="flex items-center justify-between text-xs font-bold uppercase tracking-wider text-zinc-500 border-b border-zinc-800/80 pb-2">
+            <span>Sequência Obrigatória</span>
+            <span>5 Etapas</span>
+          </div>
+
+          <ul class="space-y-2.5 font-semibold text-base">
+            <li class="flex items-center justify-between">
+              <span class="flex items-center gap-2.5 text-zinc-200">
+                <span class="w-6 h-6 rounded-lg bg-zinc-800 text-xs font-mono flex items-center justify-center text-zinc-400">1</span>
+                1ª Corrida
+              </span>
+              <span class="font-mono text-sm text-emerald-400">1 Milha</span>
+            </li>
+            <li class="flex items-center justify-between">
+              <span class="flex items-center gap-2.5 text-zinc-200">
+                <span class="w-6 h-6 rounded-lg bg-zinc-800 text-xs font-mono flex items-center justify-center text-zinc-400">2</span>
+                Pull-ups
+              </span>
+              <span class="font-mono text-sm text-zinc-300">100 reps</span>
+            </li>
+            <li class="flex items-center justify-between">
+              <span class="flex items-center gap-2.5 text-zinc-200">
+                <span class="w-6 h-6 rounded-lg bg-zinc-800 text-xs font-mono flex items-center justify-center text-zinc-400">3</span>
+                Push-ups
+              </span>
+              <span class="font-mono text-sm text-zinc-300">200 reps</span>
+            </li>
+            <li class="flex items-center justify-between">
+              <span class="flex items-center gap-2.5 text-zinc-200">
+                <span class="w-6 h-6 rounded-lg bg-zinc-800 text-xs font-mono flex items-center justify-center text-zinc-400">4</span>
+                Squats
+              </span>
+              <span class="font-mono text-sm text-zinc-300">300 reps</span>
+            </li>
+            <li class="flex items-center justify-between">
+              <span class="flex items-center gap-2.5 text-zinc-200">
+                <span class="w-6 h-6 rounded-lg bg-zinc-800 text-xs font-mono flex items-center justify-center text-zinc-400">5</span>
+                2ª Corrida
+              </span>
+              <span class="font-mono text-sm text-emerald-400">1 Milha</span>
+            </li>
+          </ul>
+        </div>
+
+        <!-- Seletor Destacado de Colete na Tela Inicial -->
+        <div class="rounded-2xl bg-card border border-zinc-800 p-3.5 flex items-center justify-between">
+          <div>
+            <div class="text-sm font-bold text-white">Categoria do Treino</div>
+            <div class="text-xs text-zinc-400">Colete 20 lb / 14 lb (Rx)</div>
+          </div>
+          <button onclick="toggleVest()" id="startVestSwitch" class="btn-tactile px-4 py-2.5 rounded-xl font-extrabold text-xs uppercase tracking-wider border transition-colors bg-zinc-900 border-zinc-700 text-zinc-300">
+            Sem Colete
+          </button>
+        </div>
+      </div>
+
+      <!-- Botão Gigante Iniciar WOD -->
+      <div class="pt-4">
+        <button onclick="startWod()" class="btn-tactile w-full py-5 rounded-2xl bg-emerald-500 hover:bg-emerald-400 text-black font-black text-xl tracking-wide uppercase shadow-lg shadow-emerald-500/20 flex items-center justify-center gap-3">
+          <svg class="w-6 h-6 fill-current" viewBox="0 0 24 24">
+            <path d="M8 5v14l11-7z"/>
+          </svg>
+          Iniciar WOD
+        </button>
+      </div>
+    </section>
+
+    <!-- ================= TELA 1: WOD EM ANDAMENTO (ETAPAS 1 A 5) ================= -->
+    <section id="screenWorkout" class="hidden flex-1 flex flex-col justify-between gap-3">
+      
+      <!-- Painel Superior do Cronômetro Geral + Parcial da Etapa -->
+      <div class="rounded-2xl bg-card border border-zinc-800/90 px-4 py-3 flex items-center justify-between">
+        <div>
+          <div class="text-[11px] font-bold uppercase tracking-widest text-zinc-500">Tempo Total</div>
+          <div id="totalTimerDisplay" class="font-mono text-3xl sm:text-4xl font-extrabold text-white tabular-nums tracking-tight">
+            00:00
+          </div>
+        </div>
+        <div class="text-right">
+          <div class="text-[11px] font-bold uppercase tracking-widest text-zinc-500">Parcial Etapa</div>
+          <div id="splitTimerDisplay" class="font-mono text-xl sm:text-2xl font-bold text-emerald-400 tabular-nums">
+            00:00
+          </div>
+        </div>
+      </div>
+
+      <!-- Área Central Dinâmica (Corrida OU Contador de Repetições) -->
+      <div class="flex-1 flex flex-col justify-center">
+        
+        <!-- SUB-VISUALIZAÇÃO A: CORRIDA (Etapas 1 e 5) -->
+        <div id="runStageView" class="hidden rounded-3xl bg-card border border-zinc-800 p-6 flex flex-col items-center justify-center text-center space-y-5 my-auto">
+          <div class="w-16 h-16 rounded-2xl bg-amber-500/15 border border-amber-500/30 flex items-center justify-center text-amber-400">
+            <svg class="w-9 h-9" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M13 10V3L4 14h7v7l9-11h-7z"/>
+            </svg>
+          </div>
+          <div class="space-y-1">
+            <span id="runStageBadge" class="text-xs font-extrabold uppercase tracking-widest text-amber-400">Etapa 1 de 5</span>
+            <h2 id="runStageTitle" class="text-3xl sm:text-4xl font-black text-white">1ª Corrida</h2>
+            <p class="text-lg font-mono font-bold text-zinc-400">1 Milha (1.609 m)</p>
+          </div>
+          <p id="runStageHint" class="text-xs text-zinc-500 max-w-xs">
+            Ao retornar da corrida, toque no botão abaixo para registrar sua parcial e liberar as Pull-ups.
+          </p>
+        </div>
+
+        <!-- SUB-VISUALIZAÇÃO B: CONTADOR DE REPETIÇÕES (Etapas 2, 3 e 4) -->
+        <div id="repStageView" class="hidden flex-1 flex flex-col justify-between gap-3">
+          
+          <!-- Display Gigante de Repetições -->
+          <div class="rounded-3xl bg-card border border-zinc-800 p-4 sm:p-5 flex flex-col items-center justify-center text-center relative overflow-hidden">
+            <div class="w-full flex items-center justify-between mb-1">
+              <span id="repStageBadge" class="text-xs font-extrabold uppercase tracking-widest text-emerald-400">Etapa 2 de 5</span>
+              <span id="repRemainingText" class="text-xs font-mono font-bold text-zinc-400">Faltam 100</span>
+            </div>
+
+            <h2 id="repExerciseTitle" class="text-2xl sm:text-3xl font-black uppercase tracking-tight text-white">
+              Pull-ups
+            </h2>
+
+            <!-- Número Gigante -->
+            <div class="my-2 flex items-baseline justify-center gap-2 font-mono tabular-nums">
+              <span id="repCurrentCount" class="text-7xl sm:text-8xl font-extrabold text-white leading-none">0</span>
+              <span id="repTargetCount" class="text-2xl sm:text-3xl font-bold text-zinc-500">/ 100</span>
+            </div>
+
+            <!-- Barra de Progresso Visual -->
+            <div class="w-full h-4 bg-zinc-900 rounded-full overflow-hidden border border-zinc-800 mt-2">
+              <div id="repProgressBar" class="h-full bg-emerald-500 transition-all duration-200 rounded-full" style="width: 0%"></div>
+            </div>
+          </div>
+
+          <!-- Grid de Botões Rápidos de Toque Amplo -->
+          <div class="space-y-2.5">
+            <div id="incrementButtonsGrid" class="grid grid-cols-3 gap-2.5">
+              <!-- Botões +1, +5, +10 (+15 nos Squats) injetados dinamicamente -->
+            </div>
+
+            <!-- Botão Desfazer (-1) -->
+            <button id="undoBtn" onclick="addReps(-1)" disabled class="btn-tactile w-full py-3.5 rounded-2xl bg-zinc-900 border border-zinc-800 text-zinc-400 disabled:opacity-35 disabled:pointer-events-none font-bold text-sm uppercase tracking-wider flex items-center justify-center gap-2 hover:bg-zinc-800 hover:text-white">
+              <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.4" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M3 10h10a8 8 0 018 8v2M3 10l6 6m-6-6l6-6"/>
+              </svg>
+              Desfazer (-1)
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Botão Principal de Avanço (Bloqueado até atingir 100% nas etapas de repetição) -->
+      <div class="pt-1">
+        <button id="advanceStageBtn" onclick="advanceStage()" class="btn-tactile w-full py-5 rounded-2xl font-black text-lg sm:text-xl uppercase tracking-wide flex items-center justify-center gap-2.5 transition-all">
+          <!-- Conteúdo dinâmico via JS -->
+        </button>
+      </div>
+    </section>
+
+    <!-- ================= TELA 2: RESUMO FINAL DO MURPH ================= -->
+    <section id="screenSummary" class="hidden flex-1 flex flex-col justify-between py-2 space-y-4">
+      <div class="space-y-4">
+        <div class="flex items-center justify-between">
+          <div class="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-emerald-500/15 border border-emerald-500/30 text-emerald-400 text-xs font-extrabold uppercase tracking-widest">
+            WOD Concluído
+          </div>
+          <span id="summaryVestBadge" class="px-3 py-1 rounded-full bg-zinc-900 border border-zinc-700 text-xs font-extrabold uppercase text-zinc-300">
+            Sem Colete
+          </span>
+        </div>
+
+        <!-- Card Tempo Total -->
+        <div class="rounded-3xl bg-gradient-to-b from-zinc-900 to-card border border-zinc-800 p-5 text-center">
+          <div class="text-xs font-bold uppercase tracking-widest text-zinc-400">Tempo Final Murph</div>
+          <div id="summaryTotalTime" class="font-mono text-5xl sm:text-6xl font-black text-emerald-400 tabular-nums mt-1">
+            00:00
+          </div>
+        </div>
+
+        <!-- Tabela de Parciais das 5 Etapas -->
+        <div class="rounded-2xl bg-card border border-zinc-800 p-4 space-y-2.5">
+          <div class="text-xs font-bold uppercase tracking-wider text-zinc-500 border-b border-zinc-800 pb-2">
+            Parciais por Etapa
+          </div>
+          <div id="summarySplitsList" class="space-y-2 text-sm">
+            <!-- Preenchido via JS -->
+          </div>
+        </div>
+      </div>
+
+      <!-- Botões de Ação Final -->
+      <div class="space-y-2.5 pt-2">
+        <button id="copySummaryBtn" onclick="copySummary()" class="btn-tactile w-full py-4 rounded-2xl bg-emerald-500 hover:bg-emerald-400 text-black font-black text-base uppercase tracking-wide flex items-center justify-center gap-2">
+          <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2.4" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M8 5H6a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2v-1M8 5a2 2 0 002 2h2a2 2 0 002-2M8 5a2 2 0 012-2h2a2 2 0 012 2m0 0h2a2 2 0 012 2v3m2 4H10m0 0l3-3m-3 3l3 3"/>
+          </svg>
+          <span id="copyBtnText">Copiar Resumo</span>
+        </button>
+
+        <button id="newWorkoutBtn" onclick="handleNewWorkoutClick()" class="btn-tactile w-full py-3.5 rounded-2xl bg-zinc-900 border border-zinc-800 hover:border-zinc-700 text-zinc-300 font-bold text-sm uppercase tracking-wider">
+          Novo Treino
+        </button>
+      </div>
+    </section>
+
+  </main>
+
+  <script>
+    /**
+     * CONFIGURAÇÃO DAS 5 ETAPAS DO HERO WOD MURPH (UNPARTITIONED)
+     */
+    const STAGES = [
+      { id: 0, short: '1ª Milha', name: '1ª Corrida (1 Milha)', type: 'run', target: 0, nextLabel: 'Concluir 1ª Corrida' },
+      { id: 1, short: 'Pull-ups', name: '100 Pull-ups', type: 'reps', exercise: 'Pull-ups', target: 100, increments: [1, 5, 10], nextLabel: 'Ir para Push-ups' },
+      { id: 2, short: 'Push-ups', name: '200 Push-ups', type: 'reps', exercise: 'Push-ups', target: 200, increments: [1, 5, 10], nextLabel: 'Ir para Squats' },
+      { id: 3, short: 'Squats',   name: '300 Squats',   type: 'reps', exercise: 'Squats',   target: 300, increments: [1, 5, 10, 15], nextLabel: 'Ir para 2ª Corrida' },
+      { id: 4, short: '2ª Milha', name: '2ª Corrida (1 Milha)', type: 'run', target: 0, nextLabel: 'Finalizar Murph' }
+    ];
+
+    const STORAGE_KEY = 'murph_wod_strict_state_v1';
+
+    /**
+     * ESTADO GLOBAL DA APLICAÇÃO
+     */
+    let state = {
+      status: 'idle',          // 'idle' | 'running' | 'finished'
+      currentStage: 0,         // 0 a 4
+      reps: { 1: 0, 2: 0, 3: 0 },
+      startTime: null,         // Timestamp (ms) de início do WOD
+      stageStartTime: null,    // Timestamp (ms) de início da etapa atual
+      endTime: null,           // Timestamp (ms) de conclusão do WOD
+      splits: [],              // Duração em ms de cada etapa concluída [s0, s1, s2, s3, s4]
+      weightedVest: false,     // Colete Rx
+      soundEnabled: true
+    };
+
+    let timerInterval = null;
+    let wakeLockSentinel = null;
+    let audioCtx = null;
+    let resetConfirmTimeout = null;
+    let resetConfirmPending = false;
+    let newWorkoutConfirmPending = false;
+
+    /**
+     * INICIALIZAÇÃO
+     */
+    window.addEventListener('DOMContentLoaded', () => {
+      loadState();
+      renderAll();
+
+      if (state.status === 'running') {
+        startTimerLoop();
+        requestWakeLock();
+      }
+    });
+
+    // Reativa o Wake Lock automaticamente quando o usuário volta para a aba/app
+    document.addEventListener('visibilitychange', async () => {
+      if (document.visibilityState === 'visible' && state.status === 'running') {
+        await requestWakeLock();
+      }
+    });
+
+    /**
+     * PERSISTÊNCIA (LOCALSTORAGE)
+     */
+    function saveState() {
+      try {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+      } catch (e) {
+        console.warn('Erro ao salvar no localStorage:', e);
+      }
+    }
+
+    function loadState() {
+      try {
+        const saved = localStorage.getItem(STORAGE_KEY);
+        if (saved) {
+          const parsed = JSON.parse(saved);
+          state = { ...state, ...parsed };
+        }
+      } catch (e) {
+        console.warn('Erro ao carregar estado salvo:', e);
+      }
+    }
+
+    /**
+     * WAKE LOCK API (MANTÉM A TELA SEMPRE LIGADA DURANTE O TREINO)
+     */
+    async function requestWakeLock() {
+      const dot = document.getElementById('wakeLockDot');
+      const text = document.getElementById('wakeLockText');
+
+      if (!('wakeLock' in navigator)) {
+        dot.className = 'w-2 h-2 rounded-full bg-amber-500';
+        text.textContent = 'WakeLock Indisponível';
+        return;
+      }
+
+      try {
+        wakeLockSentinel = await navigator.wakeLock.request('screen');
+        dot.className = 'w-2 h-2 rounded-full bg-emerald-400 animate-pulse';
+        text.textContent = 'Tela Ativa';
+        text.className = 'text-emerald-400';
+
+        wakeLockSentinel.addEventListener('release', () => {
+          if (state.status !== 'running') {
+            dot.className = 'w-2 h-2 rounded-full bg-zinc-600';
+            text.textContent = 'Tela Normal';
+            text.className = 'text-zinc-400';
+          }
+        });
+      } catch (err) {
+        dot.className = 'w-2 h-2 rounded-full bg-amber-500';
+        text.textContent = 'Tela Normal';
+      }
+    }
+
+    async function releaseWakeLock() {
+      if (wakeLockSentinel) {
+        try {
+          await wakeLockSentinel.release();
+          wakeLockSentinel = null;
+        } catch (e) {}
+      }
+      const dot = document.getElementById('wakeLockDot');
+      const text = document.getElementById('wakeLockText');
+      dot.className = 'w-2 h-2 rounded-full bg-zinc-600';
+      text.textContent = 'Tela Normal';
+      text.className = 'text-zinc-400';
+    }
+
+    /**
+     * FEEDBACK SENSORIAL: VIBRAÇÃO + WEB AUDIO API (SEM ARQUIVOS EXTERNOS)
+     */
+    function triggerHaptic(pattern = 25) {
+      if ('vibrate' in navigator) {
+        try {
+          navigator.vibrate(pattern);
+        } catch (e) {}
+      }
+    }
+
+    function playTone(type = 'tap') {
+      if (!state.soundEnabled) return;
+      try {
+        if (!audioCtx) {
+          audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+        }
+        if (audioCtx.state === 'suspended') {
+          audioCtx.resume();
+        }
+
+        const now = audioCtx.currentTime;
+        const osc = audioCtx.createOscillator();
+        const gain = audioCtx.createGain();
+        osc.connect(gain);
+        gain.connect(audioCtx.destination);
+
+        if (type === 'tap') {
+          osc.type = 'sine';
+          osc.frequency.setValueAtTime(520, now);
+          gain.gain.setValueAtTime(0.08, now);
+          gain.gain.exponentialRampToValueAtTime(0.001, now + 0.06);
+          osc.start(now);
+          osc.stop(now + 0.06);
+        } else if (type === 'stageComplete') {
+          // Bipe duplo ascendente ao bater 100% do exercício ou avançar etapa
+          osc.type = 'triangle';
+          osc.frequency.setValueAtTime(587.33, now);       // D5
+          osc.frequency.setValueAtTime(880, now + 0.11);    // A5
+          gain.gain.setValueAtTime(0.18, now);
+          gain.gain.exponentialRampToValueAtTime(0.001, now + 0.32);
+          osc.start(now);
+          osc.stop(now + 0.32);
+        } else if (type === 'finish') {
+          // Acorde de finalização do Murph
+          osc.type = 'triangle';
+          osc.frequency.setValueAtTime(523.25, now);        // C5
+          osc.frequency.setValueAtTime(659.25, now + 0.12); // E5
+          osc.frequency.setValueAtTime(783.99, now + 0.24); // G5
+          osc.frequency.setValueAtTime(1046.5, now + 0.36); // C6
+          gain.gain.setValueAtTime(0.22, now);
+          gain.gain.exponentialRampToValueAtTime(0.001, now + 0.7);
+          osc.start(now);
+          osc.stop(now + 0.7);
+        }
+      } catch (e) {}
+    }
+
+    /**
+     * CONTROLES DO TREINO
+     */
+    function startWod() {
+      const now = Date.now();
+      state.status = 'running';
+      state.currentStage = 0;
+      state.reps = { 1: 0, 2: 0, 3: 0 };
+      state.startTime = now;
+      state.stageStartTime = now;
+      state.endTime = null;
+      state.splits = [];
+
+      saveState();
+      requestWakeLock();
+      triggerHaptic([40, 30, 40]);
+      playTone('stageComplete');
+      startTimerLoop();
+      renderAll();
+    }
+
+    function addReps(amount) {
+      if (state.status !== 'running') return;
+      const stage = STAGES[state.currentStage];
+      if (stage.type !== 'reps') return;
+
+      const current = state.reps[stage.id] || 0;
+      const updated = Math.max(0, Math.min(stage.target, current + amount));
+
+      if (updated === current) return;
+
+      state.reps[stage.id] = updated;
+      saveState();
+
+      // Feedback tátil e sonoro
+      if (updated === stage.target) {
+        triggerHaptic([50, 40, 80]);
+        playTone('stageComplete');
+      } else {
+        triggerHaptic(amount > 0 ? 22 : 12);
+        playTone('tap');
+      }
+
+      renderWorkoutScreen();
+
+      // Animação pop no contador numérico
+      const countEl = document.getElementById('repCurrentCount');
+      countEl.classList.remove('animate-pop');
+      void countEl.offsetWidth; // força reflow
+      countEl.classList.add('animate-pop');
+    }
+
+    function advanceStage() {
+      if (state.status !== 'running') return;
+      const stage = STAGES[state.currentStage];
+
+      // Trava estrita: impede avançar se não atingiu 100% da meta de repetições
+      if (stage.type === 'reps') {
+        const current = state.reps[stage.id] || 0;
+        if (current < stage.target) return;
+      }
+
+      const now = Date.now();
+      const stageDuration = now - state.stageStartTime;
+      state.splits[state.currentStage] = stageDuration;
+
+      // Verifica se concluiu a 5ª e última etapa (2ª Corrida)
+      if (state.currentStage === STAGES.length - 1) {
+        state.status = 'finished';
+        state.endTime = now;
+        stopTimerLoop();
+        releaseWakeLock();
+        saveState();
+        triggerHaptic([80, 50, 80, 50, 120]);
+        playTone('finish');
+        renderAll();
+        return;
+      }
+
+      // Avança para a próxima etapa
+      state.currentStage += 1;
+      state.stageStartTime = now;
+      saveState();
+      triggerHaptic([45, 35, 45]);
+      playTone('stageComplete');
+      renderAll();
+    }
+
+    function toggleVest() {
+      state.weightedVest = !state.weightedVest;
+      saveState();
+      triggerHaptic(15);
+      renderHeaderAndBadges();
+      if (state.status === 'finished') {
+        renderSummaryScreen();
+      }
+    }
+
+    function toggleSound() {
+      state.soundEnabled = !state.soundEnabled;
+      saveState();
+      if (state.soundEnabled) playTone('tap');
+      renderHeaderAndBadges();
+    }
+
+    /**
+     * RESETAR COM DUPLA CONFIRMAÇÃO (SEM USAR ALERT/CONFIRM NATIVO)
+     */
+    function handleResetClick() {
+      const btn = document.getElementById('resetTopBtn');
+      if (!resetConfirmPending) {
+        resetConfirmPending = true;
+        btn.textContent = 'Confirmar?';
+        btn.classList.remove('text-zinc-400', 'border-zinc-800');
+        btn.classList.add('bg-rose-600', 'text-white', 'border-rose-500');
+        triggerHaptic(20);
+
+        clearTimeout(resetConfirmTimeout);
+        resetConfirmTimeout = setTimeout(() => {
+          resetConfirmPending = false;
+          btn.textContent = 'Resetar';
+          btn.classList.add('text-zinc-400', 'border-zinc-800');
+          btn.classList.remove('bg-rose-600', 'text-white', 'border-rose-500');
+        }, 3500);
+      } else {
+        clearTimeout(resetConfirmTimeout);
+        resetConfirmPending = false;
+        btn.textContent = 'Resetar';
+        btn.classList.add('text-zinc-400', 'border-zinc-800');
+        btn.classList.remove('bg-rose-600', 'text-white', 'border-rose-500');
+        performHardReset();
+      }
+    }
+
+    function handleNewWorkoutClick() {
+      const btn = document.getElementById('newWorkoutBtn');
+      if (!newWorkoutConfirmPending) {
+        newWorkoutConfirmPending = true;
+        btn.textContent = 'Toque novamente para zerar e iniciar novo';
+        btn.classList.add('border-amber-500', 'text-amber-400');
+        triggerHaptic(20);
+        setTimeout(() => {
+          newWorkoutConfirmPending = false;
+          btn.textContent = 'Novo Treino';
+          btn.classList.remove('border-amber-500', 'text-amber-400');
+        }, 3500);
+      } else {
+        newWorkoutConfirmPending = false;
+        btn.textContent = 'Novo Treino';
+        btn.classList.remove('border-amber-500', 'text-amber-400');
+        performHardReset();
+      }
+    }
+
+    function performHardReset() {
+      stopTimerLoop();
+      releaseWakeLock();
+      const keepVest = state.weightedVest;
+      const keepSound = state.soundEnabled;
+
+      state = {
+        status: 'idle',
+        currentStage: 0,
+        reps: { 1: 0, 2: 0, 3: 0 },
+        startTime: null,
+        stageStartTime: null,
+        endTime: null,
+        splits: [],
+        weightedVest: keepVest,
+        soundEnabled: keepSound
+      };
+
+      saveState();
+      triggerHaptic(30);
+      renderAll();
+    }
+
+    /**
+     * CRONÔMETRO DE ALTA PRECISÃO BASEADO EM TIMESTAMPS
+     */
+    function startTimerLoop() {
+      stopTimerLoop();
+      updateTimersDisplay();
+      timerInterval = setInterval(updateTimersDisplay, 200);
+    }
+
+    function stopTimerLoop() {
+      if (timerInterval) {
+        clearInterval(timerInterval);
+        timerInterval = null;
+      }
+    }
+
+    function updateTimersDisplay() {
+      if (state.status !== 'running' || !state.startTime) return;
+      const now = Date.now();
+      const totalMs = now - state.startTime;
+      const splitMs = now - state.stageStartTime;
+
+      document.getElementById('totalTimerDisplay').textContent = formatDuration(totalMs);
+      document.getElementById('splitTimerDisplay').textContent = formatDuration(splitMs);
+    }
+
+    function formatDuration(ms) {
+      const totalSeconds = Math.max(0, Math.floor(ms / 1000));
+      const hours = Math.floor(totalSeconds / 3600);
+      const minutes = Math.floor((totalSeconds % 3600) / 60);
+      const seconds = totalSeconds % 60;
+
+      const pad = (n) => String(n).padStart(2, '0');
+      if (hours > 0) {
+        return `${hours}:${pad(minutes)}:${pad(seconds)}`;
+      }
+      return `${pad(minutes)}:${pad(seconds)}`;
+    }
+
+    /**
+     * RENDERIZAÇÃO DA INTERFACE
+     */
+    function renderAll() {
+      renderHeaderAndBadges();
+
+      const screenStart = document.getElementById('screenStart');
+      const screenWorkout = document.getElementById('screenWorkout');
+      const screenSummary = document.getElementById('screenSummary');
+      const stepsNav = document.getElementById('stepsNav');
+
+      screenStart.classList.add('hidden');
+      screenWorkout.classList.add('hidden');
+      screenSummary.classList.add('hidden');
+      stepsNav.classList.add('hidden');
+
+      if (state.status === 'idle') {
+        screenStart.classList.remove('hidden');
+      } else if (state.status === 'running') {
+        stepsNav.classList.remove('hidden');
+        screenWorkout.classList.remove('hidden');
+        renderStepPills();
+        renderWorkoutScreen();
+        updateTimersDisplay();
+      } else if (state.status === 'finished') {
+        screenSummary.classList.remove('hidden');
+        renderSummaryScreen();
+      }
+    }
+
+    function renderHeaderAndBadges() {
+      // Colete Rx
+      const vestLabel = document.getElementById('vestLabel');
+      const vestToggleBtn = document.getElementById('vestToggleBtn');
+      const startVestSwitch = document.getElementById('startVestSwitch');
+
+      if (state.weightedVest) {
+        vestLabel.textContent = 'Colete Rx';
+        vestToggleBtn.className = 'btn-tactile px-2.5 py-1.5 rounded-xl border text-xs font-extrabold tracking-wide uppercase flex items-center gap-1.5 bg-amber-500/15 border-amber-500/50 text-amber-400';
+        if (startVestSwitch) {
+          startVestSwitch.textContent = 'Com Colete (Rx)';
+          startVestSwitch.className = 'btn-tactile px-4 py-2.5 rounded-xl font-extrabold text-xs uppercase tracking-wider border transition-colors bg-amber-500 text-black border-amber-400';
+        }
+      } else {
+        vestLabel.textContent = 'Sem Colete';
+        vestToggleBtn.className = 'btn-tactile px-2.5 py-1.5 rounded-xl border text-xs font-extrabold tracking-wide uppercase flex items-center gap-1.5 bg-zinc-900 border-zinc-700 text-zinc-400';
+        if (startVestSwitch) {
+          startVestSwitch.textContent = 'Sem Colete';
+          startVestSwitch.className = 'btn-tactile px-4 py-2.5 rounded-xl font-extrabold text-xs uppercase tracking-wider border transition-colors bg-zinc-900 border-zinc-700 text-zinc-300';
+        }
+      }
+
+      // Ícone de Som
+      document.getElementById('iconSoundOn').classList.toggle('hidden', !state.soundEnabled);
+      document.getElementById('iconSoundOff').classList.toggle('hidden', state.soundEnabled);
+    }
+
+    function renderStepPills() {
+      const container = document.getElementById('stepPillsContainer');
+      container.innerHTML = STAGES.map((st, idx) => {
+        let styleClass = 'bg-zinc-900/70 border-zinc-800/80 text-zinc-600'; // Bloqueada
+        let statusIcon = '';
+
+        if (idx < state.currentStage) {
+          // Concluída
+          styleClass = 'bg-emerald-500/15 border-emerald-500/40 text-emerald-400';
+          statusIcon = '✓ ';
+        } else if (idx === state.currentStage) {
+          // Atual
+          styleClass = 'bg-zinc-800 border-white/60 text-white shadow-sm';
+        }
+
+        return `
+          <div class="rounded-xl border px-1.5 py-1.5 text-center transition-colors ${styleClass}">
+            <div class="text-[10px] font-extrabold uppercase truncate">${statusIcon}${st.short}</div>
+          </div>
+        `;
+      }).join('');
+    }
+
+    function renderWorkoutScreen() {
+      const stage = STAGES[state.currentStage];
+      const runView = document.getElementById('runStageView');
+      const repView = document.getElementById('repStageView');
+      const advanceBtn = document.getElementById('advanceStageBtn');
+
+      if (stage.type === 'run') {
+        runView.classList.remove('hidden');
+        repView.classList.add('hidden');
+
+        document.getElementById('runStageBadge').textContent = `Etapa ${stage.id + 1} de 5`;
+        document.getElementById('runStageTitle').textContent = stage.id === 0 ? '1ª Corrida' : '2ª Corrida';
+        document.getElementById('runStageHint').textContent = stage.id === 0
+          ? 'Ao retornar da 1ª milha, toque abaixo para registrar a parcial e liberar os 100 Pull-ups.'
+          : 'Última etapa! Ao cruzar a linha de chegada, finalize o Murph para parar o relógio.';
+
+        // Botão liberado nas etapas de corrida
+        advanceBtn.disabled = false;
+        advanceBtn.className = 'btn-tactile w-full py-5 rounded-2xl bg-emerald-500 hover:bg-emerald-400 text-black font-black text-lg sm:text-xl uppercase tracking-wide shadow-lg shadow-emerald-500/20 flex items-center justify-center gap-2.5';
+        advanceBtn.innerHTML = `
+          <span>${stage.nextLabel}</span>
+          <svg class="w-6 h-6" fill="none" stroke="currentColor" stroke-width="2.6" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7"/>
+          </svg>
+        `;
+      } else {
+        runView.classList.add('hidden');
+        repView.classList.remove('hidden');
+
+        const currentReps = state.reps[stage.id] || 0;
+        const remaining = Math.max(0, stage.target - currentReps);
+        const pct = Math.min(100, (currentReps / stage.target) * 100);
+        const isCompleted = currentReps >= stage.target;
+
+        document.getElementById('repStageBadge').textContent = `Etapa ${stage.id + 1} de 5`;
+        document.getElementById('repRemainingText').textContent = isCompleted ? 'CONCLUÍDO!' : `Faltam ${remaining}`;
+        document.getElementById('repRemainingText').className = isCompleted
+          ? 'text-xs font-mono font-extrabold text-emerald-400'
+          : 'text-xs font-mono font-bold text-zinc-400';
+
+        document.getElementById('repExerciseTitle').textContent = stage.exercise;
+        document.getElementById('repCurrentCount').textContent = currentReps;
+        document.getElementById('repCurrentCount').className = isCompleted
+          ? 'text-7xl sm:text-8xl font-extrabold text-emerald-400 leading-none'
+          : 'text-7xl sm:text-8xl font-extrabold text-white leading-none';
+        document.getElementById('repTargetCount').textContent = `/ ${stage.target}`;
+        document.getElementById('repProgressBar').style.width = `${pct}%`;
+
+        // Renderiza botões de incremento (+1, +5, +10, e +15 nos Squats)
+        const grid = document.getElementById('incrementButtonsGrid');
+        grid.className = stage.increments.length === 4 ? 'grid grid-cols-4 gap-2' : 'grid grid-cols-3 gap-2.5';
+
+        grid.innerHTML = stage.increments.map((inc) => {
+          const wouldExceed = currentReps >= stage.target;
+          return `
+            <button
+              onclick="addReps(${inc})"
+              ${wouldExceed ? 'disabled' : ''}
+              class="btn-tactile py-6 sm:py-7 rounded-2xl bg-zinc-900 hover:bg-zinc-800 active:bg-emerald-500 active:text-black border border-zinc-700/90 text-white disabled:opacity-30 disabled:pointer-events-none font-mono font-black text-2xl sm:text-3xl shadow-md flex items-center justify-center">
+              +${inc}
+            </button>
+          `;
+        }).join('');
+
+        // Botão Desfazer (-1)
+        document.getElementById('undoBtn').disabled = currentReps <= 0;
+
+        // Botão de Avançar: BLOQUEADO até atingir 100% das repetições
+        if (isCompleted) {
+          advanceBtn.disabled = false;
+          advanceBtn.className = 'btn-tactile w-full py-5 rounded-2xl bg-emerald-500 hover:bg-emerald-400 text-black font-black text-lg sm:text-xl uppercase tracking-wide shadow-lg shadow-emerald-500/25 flex items-center justify-center gap-2.5';
+          advanceBtn.innerHTML = `
+            <span>${stage.nextLabel}</span>
+            <svg class="w-6 h-6" fill="none" stroke="currentColor" stroke-width="2.6" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M13 7l5 5m0 0l-5 5m5-5H6"/>
+            </svg>
+          `;
+        } else {
+          advanceBtn.disabled = true;
+          advanceBtn.className = 'w-full py-5 rounded-2xl bg-zinc-900/90 border border-zinc-800 text-zinc-500 font-extrabold text-base sm:text-lg uppercase tracking-wide cursor-not-allowed flex items-center justify-center gap-2.5';
+          advanceBtn.innerHTML = `
+            <svg class="w-5 h-5 text-zinc-600" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z"/>
+            </svg>
+            <span>Complete ${stage.target} ${stage.exercise}</span>
+          `;
+        }
+      }
+    }
+
+    function renderSummaryScreen() {
+      const totalMs = (state.endTime || Date.now()) - state.startTime;
+      document.getElementById('summaryTotalTime').textContent = formatDuration(totalMs);
+
+      const vestBadge = document.getElementById('summaryVestBadge');
+      if (state.weightedVest) {
+        vestBadge.textContent = 'Com Colete (Rx)';
+        vestBadge.className = 'px-3 py-1 rounded-full bg-amber-500/15 border border-amber-500/40 text-xs font-extrabold uppercase text-amber-400';
+      } else {
+        vestBadge.textContent = 'Sem Colete';
+        vestBadge.className = 'px-3 py-1 rounded-full bg-zinc-900 border border-zinc-700 text-xs font-extrabold uppercase text-zinc-300';
+      }
+
+      const list = document.getElementById('summarySplitsList');
+      list.innerHTML = STAGES.map((st, idx) => {
+        const splitMs = state.splits[idx] || 0;
+        return `
+          <div class="flex items-center justify-between py-2 border-b border-zinc-800/60 last:border-b-0">
+            <span class="font-semibold text-zinc-200 flex items-center gap-2">
+              <span class="w-5 h-5 rounded-md bg-emerald-500/15 text-emerald-400 font-mono text-xs flex items-center justify-center font-bold">✓</span>
+              ${st.name}
+            </span>
+            <span class="font-mono font-bold text-white tabular-nums">${formatDuration(splitMs)}</span>
+          </div>
+        `;
+      }).join('');
+    }
+
+    /**
+     * COPIAR RESUMO FORMATADO PARA ÁREA DE TRANSFERÊNCIA
+     */
+    function copySummary() {
+      const totalMs = (state.endTime || Date.now()) - state.startTime;
+      const categoria = state.weightedVest ? 'Com Colete (Rx)' : 'Sem Colete';
+
+      const lines = [
+        `🔥 HERO WOD MURPH — CONCLUÍDO!`,
+        `⏱️ Tempo Total: ${formatDuration(totalMs)}`,
+        `🎽 Categoria: ${categoria} (Unpartitioned)`,
+        ``,
+        `📊 Parciais:`,
+        `1. 1ª Corrida (1 Milha): ${formatDuration(state.splits[0] || 0)}`,
+        `2. 100 Pull-ups: ${formatDuration(state.splits[1] || 0)}`,
+        `3. 200 Push-ups: ${formatDuration(state.splits[2] || 0)}`,
+        `4. 300 Squats: ${formatDuration(state.splits[3] || 0)}`,
+        `5. 2ª Corrida (1 Milha): ${formatDuration(state.splits[4] || 0)}`
+      ];
+
+      const textToCopy = lines.join('\n');
+
+      // Fallback seguro com execCommand para funcionar em qualquer iframe/navegador
+      const textarea = document.createElement('textarea');
+      textarea.value = textToCopy;
+      textarea.style.position = 'fixed';
+      textarea.style.opacity = '0';
+      document.body.appendChild(textarea);
+      textarea.select();
+
+      try {
+        document.execCommand('copy');
+        const btnText = document.getElementById('copyBtnText');
+        btnText.textContent = 'Resumo Copiado!';
+        triggerHaptic([30, 30, 30]);
+        setTimeout(() => {
+          btnText.textContent = 'Copiar Resumo';
+        }, 2500);
+      } catch (err) {
+        console.warn('Falha ao copiar texto:', err);
+      } finally {
+        document.body.removeChild(textarea);
+      }
+    }
+  </script>
+</body>
+</html>
